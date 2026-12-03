@@ -93,7 +93,7 @@ jobs:
           git -C _upstream apply "$GITHUB_WORKSPACE/patches/win-fix.patch"
           git -C _upstream diff --stat
 
-      - name: Install, typecheck, build, and prune
+      - name: Install, typecheck, build, and flatten prod node_modules
         if: steps.check.outputs.should_build == 'true'
         working-directory: _upstream
         env:
@@ -103,9 +103,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm build
-          pnpm prune --prod
+          rm -rf node_modules
+          pnpm install --frozen-lockfile --prod --config.node-linker=hoisted
 
-      - name: Package Windows ZIP artifact
+      - name: Package Windows ZIP artifact and smoke test
         if: steps.check.outputs.should_build == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
@@ -123,6 +124,9 @@ jobs:
           [ -f _upstream/README.md ] && cp _upstream/README.md _stage/ || true
           cp runtime/run-serve.cmd runtime/start-hidden.vbs runtime/gemini-workspace.cmd _stage/
           sed -i 's/\r$//; s/$/\r/' _stage/run-serve.cmd _stage/start-hidden.vbs _stage/gemini-workspace.cmd
+
+          # Smoke test packaged ESM module resolution before zipping
+          (cd _stage && node --import ./bin/silence-sqlite-warning.js ./dist/cli.js --help >/dev/null)
 
           cat > _stage/VERSION.json <<EOF
           {
