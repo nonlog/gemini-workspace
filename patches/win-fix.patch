@@ -1,0 +1,89 @@
+diff --git a/src/agy-command-runner.ts b/src/agy-command-runner.ts
+index 9ab9104..5ba0ea6 100644
+--- a/src/agy-command-runner.ts
++++ b/src/agy-command-runner.ts
+@@ -253,7 +253,16 @@ function collectDescendantPids(rootPid: number): number[] {
+ 
+ function killProcessTreeHard(shellPid: number | undefined, wrapperProc: ChildProcess): void {
+   const targetPid = shellPid ?? wrapperProc.pid;
+-  if (targetPid && process.platform !== "win32") {
++  if (targetPid && process.platform === "win32") {
++    try {
++      execFileSync("taskkill", ["/pid", String(targetPid), "/T", "/F"], {
++        stdio: "ignore",
++        timeout: 5_000,
++      });
++    } catch {
++      // ignore if process already exited
++    }
++  } else if (targetPid && process.platform !== "win32") {
+     const descendants = collectDescendantPids(targetPid);
+     try {
+       process.kill(-targetPid, "SIGKILL");
+@@ -389,13 +398,33 @@ export async function executeRunCommand(
+       stdio: ["pipe", "pipe", "pipe", "pipe"],
+     });
+   } else {
+-    const shell =
+-      process.platform === "win32"
+-        ? process.env.COMSPEC || "cmd.exe"
+-        : existsSync("/bin/zsh")
+-          ? "/bin/zsh"
+-          : process.env.SHELL || "/bin/sh";
+-    const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", commandLine] : ["-c", commandLine];
++    let shell: string;
++    let shellArgs: string[];
++    if (process.platform === "win32") {
++      let winShell: string | null = null;
++      for (const candidate of ["pwsh", "powershell.exe"]) {
++        try {
++          execFileSync(candidate, ["-NoProfile", "-Command", "exit 0"], {
++            stdio: "ignore",
++            timeout: 2_000,
++          });
++          winShell = candidate;
++          break;
++        } catch {
++          // try next
++        }
++      }
++      if (winShell) {
++        shell = winShell;
++        shellArgs = ["-NoProfile", "-NonInteractive", "-Command", commandLine];
++      } else {
++        shell = process.env.COMSPEC || "cmd.exe";
++        shellArgs = ["/d", "/s", "/c", commandLine];
++      }
++    } else {
++      shell = existsSync("/bin/zsh") ? "/bin/zsh" : process.env.SHELL || "/bin/sh";
++      shellArgs = ["-c", commandLine];
++    }
+     proc = spawn(shell, shellArgs, {
+       cwd: ctx.workspace,
+       env,
+diff --git a/src/agy-tool-schemas.ts b/src/agy-tool-schemas.ts
+index e746148..d514fe7 100644
+--- a/src/agy-tool-schemas.ts
++++ b/src/agy-tool-schemas.ts
+@@ -128,7 +128,7 @@ export const AGY_BUILTIN_DECLARATIONS: readonly AgyFunctionDeclaration[] = [
+   {
+     name: "run_command",
+     description:
+-      "Execute a command in the workspace. Operating System: mac. Shell: zsh. Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.",
++      `Execute a command in the workspace. ${process.platform === "win32" ? "Operating System: windows. Shell: PowerShell (pwsh)." : process.platform === "linux" ? "Operating System: linux. Shell: sh/zsh." : "Operating System: mac. Shell: zsh."} Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.`,
+     parameters: {
+       type: "OBJECT",
+       properties: {
+diff --git a/src/skills.ts b/src/skills.ts
+index bfece28..3fa6cfb 100644
+--- a/src/skills.ts
++++ b/src/skills.ts
+@@ -73,7 +73,7 @@ export function formatSkillsForInstructions(skills: readonly DiscoveredSkill[]):
+   if (skills.length === 0) return "";
+ 
+   const lines: string[] = [
+-    "Available local skills on this Mac (when a task matches a skill, read its SKILL.md with read_file first):",
++    `Available local skills on ${process.platform === "win32" ? "this Windows machine" : process.platform === "darwin" ? "this Mac" : "this Linux machine"} (when a task matches a skill, read its SKILL.md with read_file first):`,
+   ];
+   let totalChars = lines[0]!.length;
+ 

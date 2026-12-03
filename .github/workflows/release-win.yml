@@ -1,0 +1,168 @@
+name: Build and Release Windows Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force rebuild even if upstream commit and patches are unchanged"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "patches/**"
+      - "runtime/**"
+      - ".github/workflows/release-win.yml"
+  schedule:
+    # Run 10 minutes before scoop-www excavator (17 */3 * * *)
+    - cron: "7 */3 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-win
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Check upstream commit and build key
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch main https://github.com/cunninghamcard-bit/gemini-workspace.git _upstream
+          UPSTREAM_SHA=$(git -C _upstream rev-parse HEAD)
+          UPSTREAM_SHORT=$(git -C _upstream rev-parse --short=7 HEAD)
+          UPSTREAM_DATE=$(git -C _upstream log -1 --format=%cI)
+          UPSTREAM_MSG=$(git -C _upstream log -1 --format=%s)
+          PATCH_HASH=$(sha256sum patches/win-fix.patch runtime/run-serve.cmd runtime/start-hidden.vbs runtime/gemini-workspace.cmd | sha256sum | cut -c1-8)
+          BUILD_KEY="${UPSTREAM_SHORT}-${PATCH_HASH}"
+          VERSION=$(date -u +%Y.%m.%d.%H%M)
+
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "upstream_short=${UPSTREAM_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "upstream_date=${UPSTREAM_DATE}" >> "$GITHUB_OUTPUT"
+          echo "patch_hash=${PATCH_HASH}" >> "$GITHUB_OUTPUT"
+          echo "build_key=${BUILD_KEY}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          {
+            echo "upstream_msg<<EOF"
+            echo "${UPSTREAM_MSG}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          EXISTING_TAG=""
+          for tag in $(gh release list --limit 20 --json tagName --jq '.[].tagName'); do
+            if gh release view "$tag" --json body --jq '.body' | grep -Fq "Build-Key: ${BUILD_KEY}"; then
+              EXISTING_TAG="$tag"
+              break
+            fi
+          done
+
+          if [ -n "$EXISTING_TAG" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "Already built in release ${EXISTING_TAG} (Build-Key: ${BUILD_KEY}); skipping."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building new release v${VERSION} for Build-Key: ${BUILD_KEY}"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply Windows compatibility patch
+        if: steps.check.outputs.should_build == 'true'
+        run: |
+          set -euo pipefail
+          git -C _upstream apply --check "$GITHUB_WORKSPACE/patches/win-fix.patch"
+          git -C _upstream apply "$GITHUB_WORKSPACE/patches/win-fix.patch"
+          git -C _upstream diff --stat
+
+      - name: Install, typecheck, build, and prune
+        if: steps.check.outputs.should_build == 'true'
+        working-directory: _upstream
+        env:
+          CI: "true"
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm build
+          pnpm prune --prod
+
+      - name: Package Windows ZIP artifact
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          UPSTREAM_SHA: ${{ steps.check.outputs.upstream_sha }}
+          UPSTREAM_SHORT: ${{ steps.check.outputs.upstream_short }}
+          PATCH_HASH: ${{ steps.check.outputs.patch_hash }}
+          BUILD_KEY: ${{ steps.check.outputs.build_key }}
+        run: |
+          set -euo pipefail
+          rm -rf _stage gemini-workspace-win-x64.zip SHA256SUMS.txt
+          mkdir -p _stage
+          cp -r _upstream/dist _upstream/bin _upstream/node_modules _stage/
+          cp _upstream/package.json _stage/
+          [ -f _upstream/LICENSE ] && cp _upstream/LICENSE _stage/ || true
+          [ -f _upstream/README.md ] && cp _upstream/README.md _stage/ || true
+          cp runtime/run-serve.cmd runtime/start-hidden.vbs runtime/gemini-workspace.cmd _stage/
+          sed -i 's/\r$//; s/$/\r/' _stage/run-serve.cmd _stage/start-hidden.vbs _stage/gemini-workspace.cmd
+
+          cat > _stage/VERSION.json <<EOF
+          {
+            "version": "${VERSION}",
+            "upstreamSha": "${UPSTREAM_SHA}",
+            "upstreamShort": "${UPSTREAM_SHORT}",
+            "patchHash": "${PATCH_HASH}",
+            "buildKey": "${BUILD_KEY}",
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+          (cd _stage && zip -qr "$GITHUB_WORKSPACE/gemini-workspace-win-x64.zip" .)
+          sha256sum gemini-workspace-win-x64.zip > SHA256SUMS.txt
+          ls -lh gemini-workspace-win-x64.zip
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check.outputs.version }}
+          UPSTREAM_SHA: ${{ steps.check.outputs.upstream_sha }}
+          UPSTREAM_SHORT: ${{ steps.check.outputs.upstream_short }}
+          UPSTREAM_DATE: ${{ steps.check.outputs.upstream_date }}
+          UPSTREAM_MSG: ${{ steps.check.outputs.upstream_msg }}
+          BUILD_KEY: ${{ steps.check.outputs.build_key }}
+        run: |
+          set -euo pipefail
+          SHA256=$(awk '{print $1}' SHA256SUMS.txt)
+          cat > release-notes.md <<EOF
+          Automated Windows prebuilt release of \`cunninghamcard-bit/gemini-workspace\` with Windows compatibility patches applied.
+
+          - **Upstream Commit:** [\`${UPSTREAM_SHORT}\`](https://github.com/cunninghamcard-bit/gemini-workspace/commit/${UPSTREAM_SHA}) (${UPSTREAM_DATE})
+          - **Upstream Message:** ${UPSTREAM_MSG}
+          - **Build-Key:** ${BUILD_KEY}
+          - **SHA256 (\`gemini-workspace-win-x64.zip\`):** \`${SHA256}\`
+          EOF
+          gh release create "v${VERSION}" \
+            gemini-workspace-win-x64.zip \
+            SHA256SUMS.txt \
+            --title "v${VERSION} (${UPSTREAM_SHORT})" \
+            --notes-file release-notes.md
