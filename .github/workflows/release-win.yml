@@ -71,7 +71,8 @@ jobs:
 
           EXISTING_TAG=""
           for tag in $(gh release list --limit 20 --json tagName --jq '.[].tagName'); do
-            if gh release view "$tag" --json body --jq '.body' | grep -Fq "Build-Key: ${BUILD_KEY}"; then
+            BODY=$(gh release view "$tag" --json body --jq '.body')
+            if grep -Fq "**Build-Key:** ${BUILD_KEY}" <<< "$BODY" || grep -Fq "Build-Key: ${BUILD_KEY}" <<< "$BODY"; then
               EXISTING_TAG="$tag"
               break
             fi
