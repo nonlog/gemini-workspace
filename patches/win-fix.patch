@@ -1,5 +1,5 @@
 diff --git a/src/agy-command-runner.ts b/src/agy-command-runner.ts
-index 9ab9104..5ba0ea6 100644
+index 29c11f2..d82b1fa 100644
 --- a/src/agy-command-runner.ts
 +++ b/src/agy-command-runner.ts
 @@ -253,7 +253,16 @@ function collectDescendantPids(rootPid: number): number[] {
@@ -20,7 +20,7 @@ index 9ab9104..5ba0ea6 100644
      const descendants = collectDescendantPids(targetPid);
      try {
        process.kill(-targetPid, "SIGKILL");
-@@ -389,13 +398,33 @@ export async function executeRunCommand(
+@@ -396,13 +405,33 @@ export async function executeRunCommand(
        stdio: ["pipe", "pipe", "pipe", "pipe"],
      });
    } else {
@@ -62,15 +62,15 @@ index 9ab9104..5ba0ea6 100644
        cwd: ctx.workspace,
        env,
 diff --git a/src/agy-tool-schemas.ts b/src/agy-tool-schemas.ts
-index e746148..d514fe7 100644
+index e1a26b7..396ba5f 100644
 --- a/src/agy-tool-schemas.ts
 +++ b/src/agy-tool-schemas.ts
-@@ -128,7 +128,7 @@ export const AGY_BUILTIN_DECLARATIONS: readonly AgyFunctionDeclaration[] = [
+@@ -149,7 +149,7 @@ export const AGY_BUILTIN_DECLARATIONS: readonly AgyFunctionDeclaration[] = [
    {
      name: "run_command",
      description:
--      "Execute a command in the workspace. Operating System: mac. Shell: zsh. Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.",
-+      `Execute a command in the workspace. ${process.platform === "win32" ? "Operating System: windows. Shell: PowerShell (pwsh)." : process.platform === "linux" ? "Operating System: linux. Shell: sh/zsh." : "Operating System: mac. Shell: zsh."} Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them.`,
+-      "Execute a command in the workspace. Operating System: mac. Shell: zsh. Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them. Instead, set NotificationTimeoutSeconds to be notified if a command is still running after that long.",
++      `Execute a command in the workspace. ${process.platform === "win32" ? "Operating System: windows. Shell: PowerShell (pwsh)." : process.platform === "linux" ? "Operating System: linux. Shell: sh/zsh." : "Operating System: mac. Shell: zsh."} Each command runs in a new session (working directory changes and environment variables do not persist across calls). Commands that do not finish within the specified wait time continue running in the background as tasks; the system will notify you when they finish, so do not poll their status or set timers to check on them. Instead, set NotificationTimeoutSeconds to be notified if a command is still running after that long.`,
      parameters: {
        type: "OBJECT",
        properties: {
