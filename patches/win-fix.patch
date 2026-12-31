@@ -1,8 +1,21 @@
+diff --git a/src/agy-bridge.ts b/src/agy-bridge.ts
+index 041184f..f37832e 100644
+--- a/src/agy-bridge.ts
++++ b/src/agy-bridge.ts
+@@ -104,7 +104,7 @@ export function buildServerInstructions(
+ ): string {
+   const holdSeconds = Math.round(holdMs / 1000);
+   const parts = [
+-    "These tools run directly on the owner's Mac with full local filesystem and zsh permissions, matching Antigravity (agy) tool semantics.",
++    `These tools run directly on the ${process.platform === "win32" ? "owner's Windows machine with full local filesystem and PowerShell (pwsh) permissions" : process.platform === "darwin" ? "owner's Mac with full local filesystem and zsh permissions" : "owner's Linux machine with full local filesystem and shell (sh/zsh) permissions"}, matching Antigravity (agy) tool semantics.`,
+     "Always pass absolute file paths to read_file, write_file, and edit_file; no workspace-open step is needed.",
+     "Before making changes in an unfamiliar repository, check whether AGENTS.md or CLAUDE.md exists at its root with read_file and follow its rules.",
+     `Non-daemon run_command calls automatically wait on the server for up to ${holdSeconds} seconds so most commands finish in one call.`,
 diff --git a/src/agy-command-runner.ts b/src/agy-command-runner.ts
-index 29c11f2..d82b1fa 100644
+index b4cb327..cb85763 100644
 --- a/src/agy-command-runner.ts
 +++ b/src/agy-command-runner.ts
-@@ -253,7 +253,16 @@ function collectDescendantPids(rootPid: number): number[] {
+@@ -276,7 +276,16 @@ function collectDescendantPids(rootPid: number): number[] {
  
  function killProcessTreeHard(shellPid: number | undefined, wrapperProc: ChildProcess): void {
    const targetPid = shellPid ?? wrapperProc.pid;
@@ -20,7 +33,7 @@ index 29c11f2..d82b1fa 100644
      const descendants = collectDescendantPids(targetPid);
      try {
        process.kill(-targetPid, "SIGKILL");
-@@ -396,13 +405,33 @@ export async function executeRunCommand(
+@@ -422,13 +431,33 @@ export async function executeRunCommand(
        stdio: ["pipe", "pipe", "pipe", "pipe"],
      });
    } else {
@@ -74,6 +87,19 @@ index e1a26b7..396ba5f 100644
      parameters: {
        type: "OBJECT",
        properties: {
+diff --git a/src/code-mode.ts b/src/code-mode.ts
+index e9a845e..4bec964 100644
+--- a/src/code-mode.ts
++++ b/src/code-mode.ts
+@@ -53,7 +53,7 @@ export function codeModeToolDefinitions(holdMs: number): ExposedMcpTool[] {
+     {
+       name: "execute",
+       description: [
+-        "Execute an async JavaScript snippet on the local Mac to batch multiple agy and fast-tool calls in one round trip.",
++        `Execute an async JavaScript snippet on the ${process.platform === "win32" ? "local Windows machine" : process.platform === "darwin" ? "local Mac" : "local Linux machine"} to batch multiple agy and fast-tool calls in one round trip.`,
+         "Available globals: `tools.read_file`, `tools.write_file`, `tools.edit_file`, `tools.run_command`, `tools.manage_task`, `tools.batch_search`, `tools.apply_edits`, `tools.read_slices`, `tools.quick_outline`, `tools.run_checks` (each returns `{ text, isError, content }`), `console.log(...)`, `sleep(ms)`, `fetch`, `Buffer`, `URL`.",
+         `Use \`return <value>\` to return JSON-serializable data. Holds up to ${holdSec}s; if still running, returns \`execution_id\` for \`poll_execution\`.`,
+       ].join(" "),
 diff --git a/src/skills.ts b/src/skills.ts
 index bfece28..3fa6cfb 100644
 --- a/src/skills.ts
